@@ -56,8 +56,12 @@ Or: -obs obs1.lp async -obs obs2.lp sync""")
                         help="""All solutions are optimal w.r.t. number of nodes needing repairs.
 But a solution may be sub-optimal w.r.t. number of repair operations.
     1 - Show only the first ASP optimal solution, which may be 
-        sup-optimal in terms of repairs (fastest & default)
-    2 - Show only the first ASP&repairs optimal solution
+        sup-optimal in terms of repairs (fastest & default): reachability
+        is solved by iterative deepening of the horizon and the first
+        consistent function is taken
+    2 - Show only the first ASP&repairs optimal solution (reachability is
+        proved optimal over the whole horizon, functions are the lowest or
+        highest consistent ones)
     3 - Show all optimal solutions
     4 - Show all optimal solutions, including sub-optimal repairs (slowest)
     """)
@@ -72,6 +76,10 @@ Example: --fixed-nodes A B C"""),
     arg_parser.add_argument("--fixed-edges", nargs='+', action='extend',
                         help="""List of edges ids not to repair.
 Example: --fixed-edges A,B C;D E:F"""),
+    arg_parser.add_argument("--repair-engine", choices=['asp', 'hasse'], default=None,
+                        help="""How functions are repaired (default=asp):
+    asp   - clingo searches the lowest/highest consistent function
+    hasse - walk the Hasse diagram looking for the closest function""")
     arg_parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
 
     args = arg_parser.parse_args()
@@ -85,6 +93,8 @@ Example: --fixed-edges A,B C;D E:F"""),
     config.fixed_nodes = args.fixed_nodes
     config.fixed_edges = args.fixed_edges
     config.debug = args.debug
+    if args.repair_engine:
+        config.repair_engine = args.repair_engine
 
     # Activate debug mode
     if args.debug:
@@ -140,7 +150,8 @@ def main():
         sys.exit(1)
 
     # Check consistency
-    f_inconsistencies, optimization = check_consistency(network, observation_set)
+    f_inconsistencies, optimization = check_consistency(
+        network, observation_set, lazy=(config.task != 'c'))
     if config.task == 'c' or optimization == 0:
         print(consistency_to_str(f_inconsistencies, optimization))
         sys.exit(0)

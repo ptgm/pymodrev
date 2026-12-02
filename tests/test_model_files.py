@@ -78,7 +78,7 @@ def test_example_output(example_data, venv_python: str):
             obs_args.extend([str(obs_file), f"{typology}"])
 
     # Run pymodrev as a module and capture stdout to a temp file
-    cmd = [venv_python, "-m", "pymodrev", "-m", model_file, "-obs"] + obs_args + ["-f", "c"] + ["-t", "r"] + ["-s", "4"]
+    cmd = [venv_python, "-m", "pymodrev", "-m", model_file, "-obs"] + obs_args + ["-f", "c"] + ["-t", "r"] + ["-s", "4", "--repair-engine", "hasse"]
     result = subprocess.run(
         cmd,
         capture_output=True,
