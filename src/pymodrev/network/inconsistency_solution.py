@@ -42,6 +42,14 @@ class InconsistencySolution:
         self._n_e_operations = 0
         self._n_repair_operations = 0
         self._has_impossibility = False  # Solution is impossible to repair
+        # NodeConstraints by node id (see pymodrev.repair.constraints); they
+        # only depend on the labeling, so they are shared by every topology
+        self._constraint_cache = {}
+
+    @property
+    def constraint_cache(self) -> Dict:
+        """Cache of NodeConstraints by node id."""
+        return self._constraint_cache
 
     @property
     def inconsistent_nodes(self) -> Dict[str, InconsistentNode]:

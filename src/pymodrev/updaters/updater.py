@@ -17,6 +17,7 @@ from pymodrev.configuration import config
 from pymodrev.parsers.asp_utils import asp_unquote
 
 if TYPE_CHECKING:
+    from pymodrev.repair.constraints import ProfileRows
     from pymodrev.network.observation_set import ObservationSet
 
 class Updater(ABC):
@@ -81,6 +82,22 @@ class Updater(ABC):
         consistency status (consistent, single inconsistency, or double
         inconsistency) based on the profile.
         """
+
+    @staticmethod
+    def constraint_rows(
+            labeling: InconsistencySolution,
+            node_id: str,
+            profile: str) -> Optional['ProfileRows']:
+        """
+        Returns the rows (network state -> value of ``node_id`` right after the
+        update) this updater imposes on a node for the given profile, so that
+        the repair of a function can be computed from them (see
+        ``pymodrev.repair.constraints``).
+
+        Updaters that do not implement it return None, and the legacy
+        Hasse-diagram engine has to be used.
+        """
+        return None
 
     @staticmethod
     def check_consistency(network: Model, observation_set: 'ObservationSet') -> Tuple[List[InconsistencySolution], int]:

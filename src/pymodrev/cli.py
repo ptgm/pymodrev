@@ -61,6 +61,11 @@ But a solution may be sub-optimal w.r.t. number of repair operations.
     3 - Show all optimal solutions
     4 - Show all optimal solutions, including sub-optimal repairs (slowest)
     """)
+    arg_parser.add_argument("--repair-engine", choices=['nearest', 'hasse'], default='nearest',
+                        help="""Engine used to repair a regulatory function (default=nearest):
+    nearest - computes directly the consistent function closest to the original one
+    hasse   - legacy breadth-first walk of the Hasse diagram (slow on nodes with many regulators)
+    """)
     arg_parser.add_argument("-f", "--format", type=str, choices=['c', 'j', 'h'], default='h',
                         help="""Specify output format (default=h):
     c - compact format
@@ -81,6 +86,7 @@ Example: --fixed-edges A,B C;D E:F"""),
     config.task = args.task
     config.force_optimum = args.exhaustive_search
     config.solutions = args.solutions
+    config.repair_engine = args.repair_engine
     config.format = args.format
     config.fixed_nodes = args.fixed_nodes
     config.fixed_edges = args.fixed_edges

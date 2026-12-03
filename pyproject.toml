@@ -7,8 +7,8 @@ name = "pymodrev"
 dynamic = ["version"]
 description = "Model Revision tool for computing Boolean network repair operations."
 readme = "README.md"
-requires-python = ">=3.9"
-license = {text = "MIT"}
+requires-python = ">=3.10"
+license = {text = "AGPL-3.0-only"}
 authors = [
     {name = "Pedro T. Monteiro", email = "Pedro.Tiago.Monteiro@tecnico.ulisboa.pt"}
 ]
@@ -16,7 +16,6 @@ keywords = ["boolean", "revision", "repair", "network", "function"]
 classifiers = [                                                                 
   "Programming Language :: Python",                                             
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
@@ -29,9 +28,14 @@ classifiers = [
 ]
 dependencies = [
     "bitarray",
-    "pyfunctionhood",
-    "clingo"
+    "pyfunctionhood>=0.2.1",
+    "clingo>=5.5",
+    "openpyxl",
+    "xlrd"
 ]
+
+[project.optional-dependencies]
+test = ["pytest"]
 
 [project.urls]
 Homepage = "https://github.com/ptgm/pymodrev"
@@ -43,8 +47,10 @@ pymodrev = "pymodrev.cli:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-[tool.setuptools]
-package-dir = {"" = "src"}
-packages = ["pymodrev", "pymodrev.network", "pymodrev.parsers", "pymodrev.repair", "pymodrev.updaters"]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pymodrev = ["asp_rules/*.lp"]
 
 [tool.setuptools_scm]

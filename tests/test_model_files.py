@@ -64,6 +64,11 @@ def test_example_output(example_data, venv_python: str):
     """
     Runs main.py on the example directory and compares output
     against the expected output.txt using compare_outputs.py.
+
+    The expected outputs encode the answers of the legacy Hasse engine (the
+    closest function in the Hasse diagram); the default ``nearest`` engine
+    returns the function with the fewest differing truth-table entries, which
+    is not always the same one (see tests/test_nearest.py).
     """
     example_dir, model_file_path = example_data
     model_file = str(model_file_path)
@@ -78,7 +83,7 @@ def test_example_output(example_data, venv_python: str):
             obs_args.extend([str(obs_file), f"{typology}"])
 
     # Run pymodrev as a module and capture stdout to a temp file
-    cmd = [venv_python, "-m", "pymodrev", "-m", model_file, "-obs"] + obs_args + ["-f", "c"] + ["-t", "r"] + ["-s", "4"]
+    cmd = [venv_python, "-m", "pymodrev", "-m", model_file, "-obs"] + obs_args + ["-f", "c"] + ["-t", "r"] + ["-s", "4"] + ["--repair-engine", "hasse"]
     result = subprocess.run(
         cmd,
         capture_output=True,

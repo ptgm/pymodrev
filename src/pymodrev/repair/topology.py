@@ -22,6 +22,7 @@ from pymodrev.repair.function_search import (
     search_non_comparable_functions,
 )
 from pymodrev.configuration import config, Inconsistencies
+from pymodrev.repair.nearest import repair_node_function_nearest
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def repair_node_consistency(
             list_edges_add.append(new_edge)
 
     sol_found = False
-    consistency_cache = {}
+    consistency_cache = {'original_function': original_function}
 
     # Iterate through the number of add/remove operations
     for n_operations in range(max_n_remove + max_n_add + 1):
@@ -256,6 +257,15 @@ def repair_node_consistency_functions(
     """
     sol_found = False
     repair_type = inconsistent_node.repair_type
+
+    # Default engine: the nearest consistent function is computed directly.
+    # It returns None when it does not apply (the legacy code below is used)
+    if config.repair_engine == 'nearest':
+        handled = repair_node_function_nearest(
+            network, observation_set, inconsistency, inconsistent_node,
+            flipped_edges, added_edges, removed_edges, consistency_cache)
+        if handled is not None:
+            return handled
 
     # If any topological operation was performed, validate if the model
     # became consistent
