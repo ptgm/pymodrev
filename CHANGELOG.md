@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ---
 
+## v0.6.1 - 2026-12-03
+
+This release reworks the Python API and the command line.
+The API change is **breaking**: no compatibility wrappers are kept :/
+
+### Added
+- New Python API without hidden state: `Observations` (a container of observations), `Options` (validated settings) and `Revision` (a session with `check()` and `repair()` that never modifies its inputs and is safe to use from several threads), plus the one-shot helpers `check()` and `repair()`.
+- Immutable results (`ConsistencyResult`, `RepairResult` and the repair operations) with `to_dict()`, `to_json()` and `render()`, and repaired models built on demand with `models()`.
+- Typed exceptions deriving from `PyModRevError`. The library no longer calls `sys.exit`.
+- Command line: `--version`, and `--overwrite` for `-t m`.
+- Tests of the API and the command line, including golden outputs recorded from v0.6.0 and a CLI-versus-API equivalence check. `tests/README.md` documents them all.
+
+### Changed
+- **API (breaking):** `clear_obs`, the `obs_*` functions, `is_consistent` and the old `repair` are replaced by `Observations`, `Revision`, `check` and `repair`. `model_from_dict`, `model_from_file` and `model_to_file` stay; they now raise errors for invalid input, and `model_to_file` needs `overwrite=True` to replace a file.
+- Command line: with `-t m`, existing repaired model files are no longer silently overwritten (use `--overwrite`). Exit codes are 0 for normal outcomes, 1 for errors and 2 for usage errors.
+- README.md rewritten, with a Quick start, a Python API section and regenerated examples.
+
+### Fixed
+- `--exhaustive-search` help text: it only applies to the `hasse` repair engine.
+
 ## v0.6.0 - 2026-12-03
 
 ### Added

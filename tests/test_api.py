@@ -1,10 +1,14 @@
+"""Building blocks of the API: models, observations, options, one-shot helpers."""
+
 import pytest
 
 import pymodrev as mrev
-from pymodrev.configuration import config
 from pymodrev.network.exceptions import EdgeNotFoundError
 
 
+# --------------------------------------------------------------------------- #
+# models
+# --------------------------------------------------------------------------- #
 def test_model_from_dict_simplifies_expression_and_builds_edges():
     model = mrev.model_from_dict({"A": "B | (B & C)", "B": "A", "C": "C"})
 
@@ -25,6 +29,17 @@ def test_model_from_dict_coerces_bool_and_int_constants():
         model.get_edge("B", "B")
 
 
+@pytest.mark.parametrize("definition", [{}, [], "A", None, {"": "A"}, {1: "A"}])
+def test_model_from_dict_rejects_invalid_definitions(definition):
+    with pytest.raises(mrev.ValidationError):
+        mrev.model_from_dict(definition)
+
+
+def test_model_from_dict_reports_invalid_expression():
+    with pytest.raises(mrev.PyModRevError):
+        mrev.model_from_dict({"A": "B &&& (("})
+
+
 def test_model_to_file_round_trips_to_bnet(tmp_path):
     model = mrev.model_from_dict({"A": "B", "B": "A"})
     out_file = tmp_path / "nested" / "model.bnet"
@@ -37,148 +52,200 @@ def test_model_to_file_round_trips_to_bnet(tmp_path):
     assert loaded.get_edge("A", "B").sign == 1
 
 
-def test_is_consistent_returns_json_and_sets_solver_config():
+def test_model_to_file_refuses_to_overwrite_unless_asked(tmp_path):
+    model = mrev.model_from_dict({"A": "B", "B": "A"})
+    other = mrev.model_from_dict({"A": "!B", "B": "A"})
+    path = tmp_path / "m.bnet"
+    mrev.model_to_file(model, path)
+
+    with pytest.raises(FileExistsError):
+        mrev.model_to_file(other, path)
+    assert mrev.model_from_file(path).get_edge("B", "A").sign == 1   # untouched
+
+    mrev.model_to_file(other, path, overwrite=True)
+    assert mrev.model_from_file(path).get_edge("B", "A").sign == 0 or \
+        mrev.model_from_file(path).get_edge("B", "A").sign == -1
+
+
+def test_model_from_file_errors_are_typed(tmp_path):
+    with pytest.raises(mrev.ParseError):
+        mrev.model_from_file(tmp_path / "missing.bnet")
+    bad = tmp_path / "bad.bnet"
+    bad.write_text("this is not a model @@@\n")
+    with pytest.raises(mrev.ParseError):
+        mrev.model_from_file(bad)
+
+
+# --------------------------------------------------------------------------- #
+# observations
+# --------------------------------------------------------------------------- #
+def test_observations_are_independent_containers():
+    a, b = mrev.Observations(), mrev.Observations()
+    a.steady("o1", {"A": 1})
+    assert a.ids == ["o1"] and "o1" in a and len(a) == 1
+    assert b.ids == [] and len(b) == 0
+    b.steady("o1", {"A": 0})          # the same id in another container is fine
+    assert list(a) == ["o1"]
+
+
+def test_observations_methods_chain_and_report_nodes():
+    obs = (mrev.Observations()
+           .steady("s", {"A": 1, "B": 0})
+           .notsteady("n", {"C": 1})
+           .sync_ts("t", {0: {"A": 1}, 1: {"A": 0}})
+           .async_ts("u", {0: {"B": 1}})
+           .sync_reach("r", {"A": 1}, {"A": 0})
+           .async_reach("q", {"A": 1}, {"B": 0}))
+    assert obs.ids == ["s", "n", "t", "u", "r", "q"]
+    assert obs.nodes() == {"A", "B", "C"}
+
+
+def test_observations_copy_is_independent():
+    obs = mrev.Observations().steady("o1", {"A": 1})
+    clone = obs.copy()
+    clone.steady("o2", {"A": 0})
+    assert obs.ids == ["o1"] and clone.ids == ["o1", "o2"]
+
+
+@pytest.mark.parametrize("value, expected", [
+    (1, 1), (0, 0), (True, 1), (False, 0),
+    ("1", 1), ("0", 0), ("yes", 1), ("No", 0), ("T", 1), ("f", 0)])
+def test_observation_values_are_coerced(value, expected):
+    obs = mrev.Observations().steady("o", {"A": value})
+    data = obs._set.observations_dictionary["o"].data
+    assert data == [("o", None, "A", expected)]
+
+
+@pytest.mark.parametrize("value", [None, "", "NA", "n/a", "nan", "*", "-"])
+def test_no_restriction_values_are_skipped(value):
+    obs = mrev.Observations().steady("o", {"A": 1, "B": value})
+    assert obs.nodes() == {"A"}
+
+
+@pytest.mark.parametrize("value", [2, -1, 0.5, "maybe", [1], {}, 1.0])
+def test_non_binary_values_are_rejected(value):
+    with pytest.raises(mrev.ValidationError, match="non-binary"):
+        mrev.Observations().steady("o", {"A": value})
+
+
+def test_observation_with_no_data_is_rejected():
+    with pytest.raises(mrev.ValidationError, match="no data"):
+        mrev.Observations().steady("o", {"A": "NA"})
+    with pytest.raises(mrev.ValidationError, match="no data"):
+        mrev.Observations().steady("o", {})
+
+
+def test_duplicate_observation_id_is_rejected_and_leaves_container_unchanged():
+    obs = mrev.Observations().steady("o", {"A": 1})
+    with pytest.raises(mrev.ValidationError, match="Duplicated"):
+        obs.sync_ts("o", {0: {"A": 1}})
+    assert obs.ids == ["o"]
+
+
+@pytest.mark.parametrize("bad_id", ["", "  ", None, 3])
+def test_invalid_observation_id_is_rejected(bad_id):
+    with pytest.raises(mrev.ValidationError):
+        mrev.Observations().steady(bad_id, {"A": 1})
+
+
+@pytest.mark.parametrize("data", [{"0": {"A": 1}}, {-1: {"A": 1}}, {True: {"A": 1}},
+                                  {1.5: {"A": 1}}, {0: 1}, {"A": 1}, [], None])
+def test_time_series_reject_invalid_data(data):
+    with pytest.raises(mrev.ValidationError):
+        mrev.Observations().sync_ts("t", data)
+
+
+def test_steady_rejects_non_mapping_state():
+    with pytest.raises(mrev.ValidationError):
+        mrev.Observations().steady("o", [("A", 1)])
+    with pytest.raises(mrev.ValidationError):
+        mrev.Observations().steady("o", {"": 1})
+
+
+def test_observations_from_file_validates_updater_and_path(tmp_path):
+    with pytest.raises(mrev.ValidationError, match="Updater"):
+        mrev.Observations().from_file("whatever.lp", "nope")
+    with pytest.raises(mrev.ParseError):
+        mrev.Observations().from_file(tmp_path / "missing.lp", "steady")
+
+
+def test_observations_from_file_reads_a_file(tmp_path):
+    path = tmp_path / "steady.csv"
+    path.write_text("ID,A,B\nobs1,1,0\n")
+    obs = mrev.Observations().from_file(path, "steady")
+    assert obs.ids == ["obs1"] and obs.nodes() == {"A", "B"}
+    with pytest.raises(mrev.ValidationError, match="Duplicated"):
+        obs.from_file(path, "steady")
+
+
+# --------------------------------------------------------------------------- #
+# options
+# --------------------------------------------------------------------------- #
+def test_options_defaults():
+    o = mrev.Options()
+    assert (o.solutions, o.engine, o.exhaustive_search) == (1, "nearest", False)
+    assert o.fixed_nodes == () and o.fixed_edges == ()
+
+
+def test_options_are_frozen_and_comparable():
+    o = mrev.Options(solutions=2)
+    with pytest.raises(Exception):
+        o.solutions = 3
+    assert mrev.Options(solutions=2) == o
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"solutions": 0}, {"solutions": 5}, {"solutions": "1"}, {"solutions": True},
+    {"solutions": 1.0}, {"engine": "fast"}, {"engine": None},
+    {"exhaustive_search": 1}, {"debug": "yes"},
+    {"fixed_nodes": "A"}, {"fixed_nodes": [1]}, {"fixed_nodes": [""]},
+    {"fixed_edges": "A,B"}, {"fixed_edges": ["A"]}, {"fixed_edges": ["A,B,C"]},
+    {"fixed_edges": [("A", "")]}, {"fixed_edges": [3]}])
+def test_options_reject_invalid_values(kwargs):
+    with pytest.raises(mrev.ConfigurationError):
+        mrev.Options(**kwargs)
+
+
+def test_options_normalise_fixed_nodes_and_edges():
+    o = mrev.Options(fixed_nodes=["A", "B"], fixed_edges=["A,B", "C;D", "E:F", ("G", "H")])
+    assert o.fixed_nodes == ("A", "B")
+    assert o.fixed_edges == (("A", "B"), ("C", "D"), ("E", "F"), ("G", "H"))
+    assert hash(o) == hash(mrev.Options(fixed_nodes=("A", "B"), fixed_edges=o.fixed_edges))
+
+
+# --------------------------------------------------------------------------- #
+# one-shot helpers
+# --------------------------------------------------------------------------- #
+def test_check_helper():
     model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_steady("obs1", {"A": 0})
-
-    res = mrev.is_consistent(model, ["obs1"])
-    assert config.solutions == 1
-    assert isinstance(res, dict)
-    assert res.get("consistent") is True
-
-    res_sol4 = mrev.is_consistent(model, ["obs1"], sol=4)
-    assert config.solutions == 4
-    assert res_sol4.get("consistent") is True
+    obs = mrev.Observations().steady("o", {"A": 0})
+    result = mrev.check(model, obs)
+    assert isinstance(result, mrev.ConsistencyResult) and result.consistent
 
 
-def test_is_consistent_accepts_single_observation_name_as_string():
+def test_repair_helper_with_keywords_and_options():
     model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_steady("obs1", {"A": 1})
+    obs = mrev.Observations().notsteady("o", {"A": 0})
 
-    res = mrev.is_consistent(model, "obs1")
-    assert res.get("consistent") is True
+    by_keywords = mrev.repair(model, obs, solutions=3, engine="nearest")
+    by_options = mrev.repair(model, obs, options=mrev.Options(solutions=3))
+    assert by_keywords.repairable and by_keywords.solutions
+    assert by_keywords.to_dict() == by_options.to_dict()
 
 
-def test_is_consistent_validates_inputs():
+def test_helpers_reject_conflicting_or_unknown_settings():
     model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_steady("obs1", {"A": 1})
-
-    with pytest.raises(ValueError, match="sol must be one of"):
-        mrev.is_consistent(model, ["obs1"], sol=5)
-
-    with pytest.raises(ValueError, match="At least one observation name"):
-        mrev.is_consistent(model, [])
-
-    with pytest.raises(KeyError, match="is not registered"):
-        mrev.is_consistent(model, ["missing_obs"])
+    obs = mrev.Observations().steady("o", {"A": 0})
+    with pytest.raises(mrev.ValidationError):
+        mrev.check(model, obs, options=mrev.Options(), solutions=2)
+    with pytest.raises(mrev.ValidationError):
+        mrev.check(model, obs, speed="fast")
+    with pytest.raises(mrev.ConfigurationError):
+        mrev.check(model, obs, solutions=9)
 
 
-def test_obs_sync_ts_rejects_invalid_time_keys():
-    with pytest.raises(ValueError, match="Invalid observation time"):
-        mrev.obs_sync_ts("obs1", {"0": {"A": 1}})
-
-
-def test_obs_sync_ts_registers_valid_time_series():
-    model = mrev.model_from_dict({"A": "A"})
-
-    mrev.obs_sync_ts("ts_obs", {0: {"A": 1}, 1: {"A": 1}})
-
-    res = mrev.is_consistent(model, ["ts_obs"])
-    assert res.get("consistent") is True
-
-
-def test_obs_async_ts_registers_valid_time_series():
-    model = mrev.model_from_dict({"A": 0})
-
-    mrev.obs_async_ts("ts_obs", {0: {"A": 0}, 1: {"A": 0}})
-
-    res = mrev.is_consistent(model, ["ts_obs"])
-    assert isinstance(res, dict)
-    assert set(res) >= {"consistent", "inconsistencies"}
-
-
-def test_obs_sync_reach_registers_valid_reachability_observation():
-    model = mrev.model_from_dict({"A": "A"})
-
-    mrev.obs_sync_reach("reach_obs", {"A": 1}, {"A": 1})
-
-    res = mrev.is_consistent(model, ["reach_obs"])
-    assert res.get("consistent") is True
-
-
-def test_obs_async_reach_registers_valid_reachability_observation():
-    model = mrev.model_from_dict({"A": 0})
-
-    mrev.obs_async_reach("reach_obs", {"A": 0}, {"A": 0})
-
-    res = mrev.is_consistent(model, ["reach_obs"])
-    assert isinstance(res, dict)
-    assert set(res) >= {"consistent", "inconsistencies"}
-
-
-def test_repair_requires_is_consistent_first_when_no_obs_names():
-    model = mrev.model_from_dict({"A": "A"})
-
-    with pytest.raises(ValueError, match=r"is_consistent\(\) method must be run before"):
-        mrev.repair(model)
-
-
-def test_repair_returns_empty_for_consistent_model_after_is_consistent():
-    model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_steady("obs1", {"A": 0})
-    mrev.is_consistent(model, ["obs1"])
-
-    repaired_models, details = mrev.repair(model)
-    assert repaired_models == []
-    assert details == {}
-
-
-def test_repair_accepts_single_observation_name_as_string():
-    model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_steady("obs1", {"A": 1})
-
-    repaired_models, details = mrev.repair(model, "obs1")
-    assert repaired_models == []
-    assert details == {}
-
-
-def test_repair_returns_repaired_model_variants():
-    model = mrev.model_from_dict({"A": "A"})
-    mrev.obs_notsteady("obs1", {"A": 0})
-
-    repaired_models, details = mrev.repair(model, ["obs1"])
-    assert len(repaired_models) >= 1
-    assert all(repaired is not model for repaired in repaired_models)
-    assert isinstance(details, dict)
-
-
-def test_repair_recomputes_by_default_for_current_model():
-    mrev.clear_obs()
-    mrev.obs_steady("obs1", {"A": 1})
-
-    model_good = mrev.model_from_dict({"A": "A"})
-    model_bad = mrev.model_from_dict({"A": 0})
-
-    # Populate cache with a consistent result for a different model.
-    res = mrev.is_consistent(model_good, ["obs1"])
-    assert res.get("consistent") is True
-
-    # Default behavior must recompute consistency for model_bad and therefore
-    # match an explicit fresh call on the same observations.
-    repaired_models_default, details_default = mrev.repair(model_bad)
-    repaired_models_explicit, details_explicit = mrev.repair(model_bad, ["obs1"])
-
-    assert len(repaired_models_default) == len(repaired_models_explicit)
-    assert details_default == details_explicit
-
-
-def test_repair_repeated_calls_do_not_accumulate_state():
-    mrev.clear_obs()
-    mrev.obs_notsteady("obs1", {"A": 0})
-    model = mrev.model_from_dict({"A": "A"})
-
-    repaired_models_1, details_1 = mrev.repair(model, ["obs1"])
-    repaired_models_2, details_2 = mrev.repair(model, ["obs1"])
-
-    assert len(repaired_models_1) == len(repaired_models_2)
-    assert details_1 == details_2
+def test_public_names():
+    for name in mrev.__all__:
+        assert hasattr(mrev, name), name
+    assert not hasattr(mrev, "clear_obs")      # the module-level registry is gone
+    assert not hasattr(mrev, "obs_steady")

@@ -1,0 +1,11 @@
+targets, factors
+cdc20, !cycb
+cdh1, !cyca & !cycb | !cycb & !p27 | cdc20
+cyca, cdc20 & !cdh1 & e2f & rb | cdc20 & !cdh1 & cyca & rb | cdc20 & e2f & rb & ubch10 | cdc20 & cyca & rb & ubch10
+cycb, !cdc20 & !cdh1
+cycd, !cycd
+cyce, e2f & !rb
+e2f, !cycb & !p27 & !rb | !cyca & !cycb & !rb
+p27, cyca & !cycb & cycd & !cyce | !cycb & cycd & !cyce & !p27 | cyca & !cycb & cycd & !p27
+rb, !cycb & cycd & !p27 | !cyca & !cycb & cycd & cyce
+ubch10, !cdh1 | !cycb & ubch10 | cyca & ubch10 | cdc20 & ubch10

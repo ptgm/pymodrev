@@ -25,7 +25,6 @@ import random
 import pytest
 
 import pymodrev as mrev
-from pymodrev.api import _subset_observations
 from pymodrev.configuration import config
 from pymodrev.network.function import Function
 from pymodrev.repair import nearest as nr
@@ -43,6 +42,64 @@ def restore_config():
     yield
     (config.solutions, config.repair_engine, config.format,
      config.task, config.force_optimum) = saved
+
+
+class _LegacyStyle:
+    """
+    The tests of this module were written for the old module-level API
+    (observations registered globally, then ``is_consistent``/``repair`` by
+    name). This shim keeps their bodies as they were, on top of the new API:
+    a registry of observations private to the test, and the settings read from
+    ``config`` (which the tests set).
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.registry = mrev.Observations()
+
+    def _register(self, method, obs_id, *args):
+        getattr(self.registry, method)(obs_id, *args)
+
+    def obs_steady(self, *a): self._register("steady", *a)
+    def obs_notsteady(self, *a): self._register("notsteady", *a)
+    def obs_sync_ts(self, *a): self._register("sync_ts", *a)
+    def obs_async_ts(self, *a): self._register("async_ts", *a)
+    def obs_sync_reach(self, *a): self._register("sync_reach", *a)
+    def obs_async_reach(self, *a): self._register("async_reach", *a)
+
+    def subset(self, names):
+        if isinstance(names, str):
+            names = [names]
+        chosen = mrev.Observations()
+        for name in names:
+            observation = self.registry._set.observations_dictionary[name]
+            chosen._set.add_observation(observation)
+        return chosen
+
+    def subset_set(self, names):
+        return self.subset(names)._set
+
+    def is_consistent(self, model, names, sol=1):
+        return mrev.Revision(model, self.subset(names), mrev.Options(solutions=sol)).check().to_dict()
+
+    def repair(self, model, names):
+        options = mrev.Options(solutions=config.solutions, engine=config.repair_engine,
+                               exhaustive_search=config.force_optimum)
+        result = mrev.Revision(model, self.subset(names), options).repair()
+        info = result.solutions[0].to_dict() if result.solutions else {}
+        return list(result.models()), info
+
+
+old_api = _LegacyStyle()
+
+
+@pytest.fixture(autouse=True)
+def fresh_observations():
+    old_api.reset()
+    yield
+    old_api.reset()
 
 
 # --------------------------------------------------------------------------- #
@@ -378,20 +435,20 @@ def test_row_masks_follow_the_edge_signs():
 def _models_and_observations():
     """(model dict, observation registration) for every update scheme."""
     model = {"A": "B & C", "B": "A | C", "C": "!A", "D": "B | !C"}
-    yield "sync", model, lambda: mrev.obs_sync_ts("o", {
+    yield "sync", model, lambda: old_api.obs_sync_ts("o", {
         0: {"A": 0, "B": 1, "C": 1, "D": 0},
         1: {"A": 1, "B": 0, "C": 1, "D": 1},
         2: {"A": 0, "B": 1, "C": 0, "D": 1},
         3: {"A": 0, "B": 1, "C": 1, "D": 1}})
-    yield "async", model, lambda: mrev.obs_async_ts("o", {
+    yield "async", model, lambda: old_api.obs_async_ts("o", {
         0: {"A": 0, "B": 1, "C": 1, "D": 0},
         1: {"A": 0, "B": 1, "C": 1, "D": 1},
         2: {"A": 1, "B": 1, "C": 1, "D": 1},
         3: {"A": 1, "B": 0, "C": 1, "D": 1}})
-    yield "steady", model, lambda: mrev.obs_steady("o", {"A": 1, "B": 1, "C": 0, "D": 1})
-    yield "reachsync", model, lambda: mrev.obs_sync_reach(
+    yield "steady", model, lambda: old_api.obs_steady("o", {"A": 1, "B": 1, "C": 0, "D": 1})
+    yield "reachsync", model, lambda: old_api.obs_sync_reach(
         "o", {"A": 0, "B": 0, "C": 0, "D": 0}, {"A": 0, "B": 0, "C": 0, "D": 0})
-    yield "reachasync", model, lambda: mrev.obs_async_reach(
+    yield "reachasync", model, lambda: old_api.obs_async_reach(
         "o", {"A": 0, "B": 0, "C": 0, "D": 0}, {"A": 0, "B": 0, "C": 0, "D": 0})
 
 
@@ -407,7 +464,7 @@ def test_constraint_rows_agree_with_the_legacy_evaluation(scheme):
             continue
         register()
         model = mrev.model_from_dict(model_dict)
-        obs_set = _subset_observations(["o"])
+        obs_set = old_api.subset_set(["o"])
         labelings, opt = check_consistency(model, obs_set)
         if opt == 0:        # consistent: nothing to compare
             pytest.skip("model consistent with the sample observation")
@@ -465,13 +522,13 @@ def simulate_sync(funcs, state, steps):
 
 def repair_and_check(model, obs_names, solutions=1):
     """Repairs with the nearest engine and checks every repaired model."""
-    assert mrev.is_consistent(model, obs_names, sol=1)["consistent"] is False
+    assert old_api.is_consistent(model, obs_names, sol=1)["consistent"] is False
     config.repair_engine = 'nearest'
     config.solutions = solutions
-    models, info = mrev.repair(model, obs_names)
+    models, info = old_api.repair(model, obs_names)
     assert models and info
     for m in models:
-        assert mrev.is_consistent(m, obs_names, sol=1)["consistent"] is True
+        assert old_api.is_consistent(m, obs_names, sol=1)["consistent"] is True
     return models, info
 
 
@@ -497,7 +554,7 @@ def lines(m, node):
 def sync_obs_from(true_funcs, start_states, steps=3):
     for i, s in enumerate(start_states):
         data = simulate_sync(true_funcs, s, steps)
-        mrev.obs_sync_ts(f"p{i}", data)
+        old_api.obs_sync_ts(f"p{i}", data)
     return [f"p{i}" for i in range(len(start_states))]
 
 
@@ -601,13 +658,13 @@ def test_add_edge_with_negative_sign():
 
 def test_impossible_node_is_reported_not_crashed():
     # two observations that disagree about the same state of every regulator
-    mrev.obs_steady("s1", {"A": 1, "B": 0})
-    mrev.obs_sync_ts("s2", {0: {"A": 1, "B": 0}, 1: {"A": 0, "B": 0}})
+    old_api.obs_steady("s1", {"A": 1, "B": 0})
+    old_api.obs_sync_ts("s2", {0: {"A": 1, "B": 0}, 1: {"A": 0, "B": 0}})
     model = mrev.model_from_dict({"A": "A", "B": "B"})
     config.solutions = 1
-    models, _ = mrev.repair(model, ["s1", "s2"])
+    models, _ = old_api.repair(model, ["s1", "s2"])
     assert models == [] or all(
-        mrev.is_consistent(m, ["s1", "s2"])["consistent"] for m in models)
+        old_api.is_consistent(m, ["s1", "s2"])["consistent"] for m in models)
 
 
 @pytest.mark.parametrize("solutions", [1, 2, 3, 4])
@@ -659,21 +716,21 @@ def test_every_update_scheme_uses_the_nearest_engine(scheme, monkeypatch):
     monkeypatch.setattr(topology, "repair_node_function_nearest", spy)
     model_dict = {"A": "B & C", "B": "B", "C": "C"}
     if scheme == "async":
-        mrev.obs_async_ts("o", {0: {"A": 0, "B": 1, "C": 0}, 1: {"A": 1, "B": 1, "C": 0}})
+        old_api.obs_async_ts("o", {0: {"A": 0, "B": 1, "C": 0}, 1: {"A": 1, "B": 1, "C": 0}})
     elif scheme == "steady":
-        mrev.obs_steady("o", {"A": 1, "B": 1, "C": 0})
+        old_api.obs_steady("o", {"A": 1, "B": 1, "C": 0})
     elif scheme == "reachsync":
-        mrev.obs_sync_reach("o", {"A": 0, "B": 1, "C": 0}, {"A": 1, "B": 1, "C": 0})
+        old_api.obs_sync_reach("o", {"A": 0, "B": 1, "C": 0}, {"A": 1, "B": 1, "C": 0})
     else:
-        mrev.obs_async_reach("o", {"A": 0, "B": 1, "C": 0}, {"A": 1, "B": 1, "C": 0})
+        old_api.obs_async_reach("o", {"A": 0, "B": 1, "C": 0}, {"A": 1, "B": 1, "C": 0})
     model = mrev.model_from_dict(model_dict)
     config.solutions = 1
-    models, _ = mrev.repair(model, ["o"])
+    models, _ = old_api.repair(model, ["o"])
     assert models
     assert any(c is True for c in calls)
     if scheme != "async":      # (async repairs are not re-checked: known issue of the project)
         for m in models:
-            assert mrev.is_consistent(m, ["o"])["consistent"] is True
+            assert old_api.is_consistent(m, ["o"])["consistent"] is True
 
 
 def test_falls_back_to_the_hasse_engine_when_rows_are_not_available(monkeypatch):
@@ -681,7 +738,7 @@ def test_falls_back_to_the_hasse_engine_when_rows_are_not_available(monkeypatch)
     model = mrev.model_from_dict({"A": "B & C", "B": "B", "C": "C"})
     monkeypatch.setattr(nr, "get_node_constraints", lambda *a, **k: None)
     config.solutions = 1
-    models, info = mrev.repair(model, names)
+    models, info = old_api.repair(model, names)
     assert models
     assert_repairs(info, "(B) || (C)")
 
@@ -691,9 +748,9 @@ def test_hasse_engine_is_still_available():
     model = mrev.model_from_dict({"A": "B & C", "B": "B", "C": "C"})
     config.repair_engine = 'hasse'
     config.solutions = 1
-    models, info = mrev.repair(model, names)
+    models, info = old_api.repair(model, names)
     assert_repairs(info, "(B) || (C)")
-    assert models and mrev.is_consistent(models[0], names)["consistent"]
+    assert models and old_api.is_consistent(models[0], names)["consistent"]
 
 
 def test_node_with_many_regulators_is_repaired_directly():
@@ -748,7 +805,7 @@ def test_nearest_is_at_least_as_close_as_hasse(seed):
     tfun = {"X": (lambda s, m=truth: _eval(m, "X", s)), **{r: (lambda r: lambda s: s[r])(r) for r in regs}}
     names = sync_obs_from(tfun, states, 1)
     model = mrev.model_from_dict({"X": wrong, **{r: r for r in regs}})
-    if mrev.is_consistent(model, names)["consistent"]:
+    if old_api.is_consistent(model, names)["consistent"]:
         return
     f0_regs = list(model.get_node("X").function.regulators)
     if set(f0_regs) != set(truth.get_node("X").function.regulators):
@@ -759,13 +816,13 @@ def test_nearest_is_at_least_as_close_as_hasse(seed):
     for engine in ("nearest", "hasse"):
         config.repair_engine = engine
         config.solutions = 2
-        models, info = mrev.repair(model, names)
+        models, info = old_api.repair(model, names)
         assert models, (seed, engine)
         kinds = {r["type"] for r in repairs_of(info)}
         if kinds != {"F"}:
             return                   # not a function-only repair: skip
         m = models[0]
-        assert mrev.is_consistent(m, names)["consistent"]
+        assert old_api.is_consistent(m, names)["consistent"]
         regs_m = list(m.get_node("X").function.regulators)
         dist[engine] = nr.distance(nr.reference_table(m.get_node("X").function, f0_regs),
                                    nr.reference_table(original, f0_regs)) \

@@ -9,3 +9,5 @@ pyfunctionhood
 bin
 GINsim-data
 *.egg-info/
+dist/
+.pytest_cache/

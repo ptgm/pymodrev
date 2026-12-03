@@ -7,7 +7,6 @@ is consistent with a given labeling/profile.
 
 import logging
 import math
-import sys
 from bitarray import bitarray
 from typing import List, Dict, Tuple
 
@@ -17,7 +16,7 @@ from pymodrev.network.observation_set import ObservationSet
 from pymodrev.network.function import Function
 from pymodrev.updaters.updater import Updater
 from pymodrev.configuration import config, Inconsistencies
-from pymodrev.network.exceptions import PyModRevError
+from pymodrev.network.exceptions import PyModRevError, UnknownNodeError
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +24,15 @@ logger = logging.getLogger(__name__)
 def check_consistency(network: Model, observation_set: ObservationSet) -> Tuple[List[InconsistencySolution], int]:
     """
     Check network consistency using ASP solver or alternative method.
+
+    Raises UnknownNodeError when an observation names a node that is not in
+    the model, and SolverError when the ASP solver fails.
     """
     for name,observation in observation_set.observations_dictionary.items():
         for node in observation.get_nodes():
             if node not in network.nodes:
-                logger.warning(f"Observation {name} contains node {node} which is not in the model.")
-                sys.exit(-1)
+                raise UnknownNodeError(
+                    f"Observation {name} contains node {node} which is not in the model.")
     result, optimization = Updater.check_consistency(network, observation_set)
     return result, optimization
 

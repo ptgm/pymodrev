@@ -1,0 +1,16 @@
+targets, factors
+Bclaf1, Myc
+CDK46CycD, Myc | Bclaf1
+CIPKIP, Junb
+Cebpa, !Ikzf1 & Spi1 | Gata2 & !Ikzf1
+Egr1, Gata2 & Junb
+Fli1, Junb | Gata1 | !Klf1 | !Cebpa
+Gata1, Gata2 & !Spi1 | Gata1 & !Ikzf1 & !Spi1 | Fli1
+Gata2, !Gata1 & Gata2 & !Zfpm1 | Egr1 & !Gata1 & !Spi1 & !Zfpm1
+Ikzf1, Gata2
+Junb, Myc | Egr1
+Klf1, !Fli1 & Gata1
+Myc, Bclaf1 & Cebpa
+Spi1, !Gata1 & Spi1 | Cebpa & !Gata1 & !Gata2
+Tal1, Gata1 & !Spi1
+Zfpm1, Gata1

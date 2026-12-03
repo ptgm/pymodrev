@@ -14,6 +14,7 @@ from pymodrev.network.model import Model
 from pymodrev.network.function import Function
 from pymodrev.network.inconsistency_solution import InconsistencySolution
 from pymodrev.configuration import config
+from pymodrev.network.exceptions import SolverError
 from pymodrev.parsers.asp_utils import asp_unquote
 
 if TYPE_CHECKING:
@@ -150,8 +151,7 @@ class Updater(ABC):
                     reach_bound=None,
                 )
         except Exception as e:
-            print(f'Failed to check consistency: {e}')
-            sys.exit(-1)
+            raise SolverError(f'Failed to check consistency: {e}') from e
         return result, optimization
 
     @staticmethod

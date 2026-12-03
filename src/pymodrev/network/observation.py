@@ -11,7 +11,7 @@ from pymodrev.updaters.updater import Updater
 from pymodrev.parsers.asp_utils import asp_quote
 
 
-from typing import List, Tuple, Set, Optional
+from typing import List, Tuple, Set, Optional, Union
 
 
 class Observation:
@@ -29,9 +29,9 @@ class Observation:
         self.experiments: Set[str] = set()
         # Data format: (experiment_id, time, node_id, value)
         # where time is None for steady-state observations
-        self.data: List[Tuple[str, Optional[str], str, int]] = []
+        self.data: List[Tuple[str, Optional[Union[int, str]], str, int]] = []
 
-    def add_data(self, exp_id: str, time: Optional[str], node_id: str, value: int):
+    def add_data(self, exp_id: str, time: Optional[Union[int, str]], node_id: str, value: int):
         """
         Adds an observation data point.
         """

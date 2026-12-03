@@ -22,6 +22,18 @@ class SolverError(PyModRevError):
     """Exception raised when the ASP solver encounters an error or impossibility."""
     pass
 
-class ConfigurationError(PyModRevError):
+class ConfigurationError(PyModRevError, ValueError):
     """Exception raised for invalid configurations or command-line arguments."""
+    pass
+
+class ValidationError(PyModRevError, ValueError):
+    """Exception raised when the data given to the API is not valid."""
+    pass
+
+class UnknownNodeError(ValidationError):
+    """Exception raised when an observation or option names a node that is not in the model."""
+    pass
+
+class OutputExistsError(PyModRevError):
+    """Exception raised when an output file already exists and may not be overwritten."""
     pass

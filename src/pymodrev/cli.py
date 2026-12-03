@@ -1,35 +1,40 @@
 """
-This script analyzes a given network model to determine its consistency.
-If inconsistencies are found, it attempts to compute the minimal set of repair
-operations needed to restore consistency.
+Command line interface of pyModRev.
+
+Analyzes a model against observations and, if it is inconsistent, computes the
+repair operations that make it consistent (see :class:`pymodrev.Revision`).
+
+Exit codes: 0 for every normal outcome (consistent, inconsistent, repaired, no
+repair possible), 1 for errors (unreadable or invalid input, an observation of
+a node that is not in the model, an output file that exists and ``--overwrite``
+was not given), 2 for command line usage errors.
 """
 
 import argparse
-import sys
-import os
 import logging
-import re
+import os
+import sys
+from typing import List, Optional
 
-from pymodrev.network.model import Model
-from pymodrev.network.observation_set import ObservationSet
-from pymodrev.parsers.parser_factory import get_parser
 from pymodrev.configuration import config
-from pymodrev.repair.engine import model_revision
-from pymodrev.repair.consistency import check_consistency, consistency_to_str
-from pymodrev.repair.repair import apply_repair
-from pymodrev.parsers.parser_observation import get_observation_parser
-from pymodrev.network.exceptions import EdgeNotFoundError
-from pymodrev.updaters.factory import get_updater, is_valid_updater_type
+from pymodrev.network.exceptions import ParseError, PyModRevError
+from pymodrev.network.model import Model
+from pymodrev.observations import Observations
+from pymodrev.options import Options
+from pymodrev.parsers.parser_factory import get_parser
+from pymodrev.revision import Revision
+from pymodrev.updaters.factory import is_valid_updater_type
 
-# Configure logger
 logger = logging.getLogger(__name__)
 
+EXIT_OK = 0
+EXIT_ERROR = 1
 
-def process_arguments(network: Model, observation_set: ObservationSet) -> None:
-    """
-    Process command-line arguments and configure the model and observation set.
-    """
+
+def build_parser() -> argparse.ArgumentParser:
+    """The command line parser."""
     arg_parser = argparse.ArgumentParser(
+        prog="pymodrev",
         description="""pyModRev - Python tool for model revision of Boolean networks.
 Given a model and a set of observations, it determines if the model is consistent.
 If not, it computes all the minimum number of repair operations in order to render it consistent.""",
@@ -37,158 +42,151 @@ If not, it computes all the minimum number of repair operations in order to rend
         epilog=f"Version: {config.version}"
     )
 
+    arg_parser.add_argument("--version", action="version",
+                            version=f"%(prog)s {config.version}")
     arg_parser.add_argument("-m", "--model",
-                        required=True, help="Input model file")
+                            required=True, help="Input model file")
     arg_parser.add_argument("-obs", "--observations", nargs='+', action='extend',
-                        required=True, metavar=('OBS', 'UPDATER'),
-                        help="""List of observation files and updater pairs.
-Each observation *must* be followed by its updater type. 
-Example: -obs obs1.lp async obs2.lp sync
-Or: -obs obs1.lp async -obs obs2.lp sync""")
+                            required=True, metavar=('OBS', 'UPDATER'),
+                            help="""List of observation files and updater pairs.
+Each observation *must* be followed by its updater type.
+Example: -obs obs1.csv async obs2.xls sync
+Or: -obs obs1.csv async -obs obs2.xls sync""")
     arg_parser.add_argument('-t', '--task', choices=['c', 'r', 'm'], required=True,
-                        help="""Specify the task to perform (default=r):
+                            help="""Specify the task to perform:
     c - check for consistency
     r - get repairs
-    m - get repaired models""")
+    m - get repaired models (written next to the input model as model_N.ext)""")
     arg_parser.add_argument("--exhaustive-search", action="store_true",
-                        help="Force exhaustive search of function repair operations (default=false)")
-    arg_parser.add_argument("-s", "--solutions", type=int, choices=[1,2,3,4], default=1,
-                        help="""All solutions are optimal w.r.t. number of nodes needing repairs.
+                            help="""Force exhaustive search of function repair operations (default=false).
+Only used by the legacy hasse engine; ignored by the nearest engine.""")
+    arg_parser.add_argument("-s", "--solutions", type=int, choices=[1, 2, 3, 4], default=1,
+                            help="""All solutions are optimal w.r.t. number of nodes needing repairs.
 But a solution may be sub-optimal w.r.t. number of repair operations.
-    1 - Show only the first ASP optimal solution, which may be 
+    1 - Show only the first ASP optimal solution, which may be
         sup-optimal in terms of repairs (fastest & default)
     2 - Show only the first ASP&repairs optimal solution
     3 - Show all optimal solutions
     4 - Show all optimal solutions, including sub-optimal repairs (slowest)
     """)
     arg_parser.add_argument("--repair-engine", choices=['nearest', 'hasse'], default='nearest',
-                        help="""Engine used to repair a regulatory function (default=nearest):
+                            help="""Engine used to repair a regulatory function (default=nearest):
     nearest - computes directly the consistent function closest to the original one
     hasse   - legacy breadth-first walk of the Hasse diagram (slow on nodes with many regulators)
     """)
     arg_parser.add_argument("-f", "--format", type=str, choices=['c', 'j', 'h'], default='h',
-                        help="""Specify output format (default=h):
+                            help="""Specify output format (default=h):
     c - compact format
     j - json format
     h - human-readable format""")
     arg_parser.add_argument("--fixed-nodes", nargs='+', action='extend',
-                        help="""List of nodes ids not to repair.
-Example: --fixed-nodes A B C"""),
+                            help="""List of nodes ids not to repair.
+Example: --fixed-nodes A B C""")
     arg_parser.add_argument("--fixed-edges", nargs='+', action='extend',
-                        help="""List of edges ids not to repair.
-Example: --fixed-edges A,B C;D E:F"""),
+                            help="""List of edges ids not to repair.
+Example: --fixed-edges A,B C;D E:F""")
+    arg_parser.add_argument("--overwrite", action="store_true",
+                            help="""With -t m: overwrite the repaired model files if they already exist.
+Without it, existing files are listed and nothing is written.""")
     arg_parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
+    return arg_parser
 
-    args = arg_parser.parse_args()
 
-    # Apply arguments to config and network
-    config.input_filename = args.model
-    config.task = args.task
-    config.force_optimum = args.exhaustive_search
-    config.solutions = args.solutions
-    config.repair_engine = args.repair_engine
-    config.format = args.format
-    config.fixed_nodes = args.fixed_nodes
-    config.fixed_edges = args.fixed_edges
-    config.debug = args.debug
-
-    # Activate debug mode
-    if args.debug:
-        logging.basicConfig(level=logging.DEBUG, format='%(name)s - %(levelname)s: %(message)s')
-    
-    obs_args = args.observations
+def _read_observations(arg_parser: argparse.ArgumentParser,
+                       obs_args: List[str]) -> Observations:
     if len(obs_args) % 2 != 0:
         arg_parser.error("Expected an even number of arguments for -obs (pairs of obs_file and updater_name)")
-
+    observations = Observations()
     for i in range(0, len(obs_args), 2):
-        obs_path = obs_args[i]
-        updater_name = obs_args[i+1]
+        obs_path, updater_name = obs_args[i], obs_args[i + 1]
+        if not is_valid_updater_type(updater_name):
+            arg_parser.error(f"Updater '{updater_name}' not found in updaters directory")
+        observations.from_file(obs_path, updater_name)
+    return observations
 
-        try:
-            if not is_valid_updater_type(updater_name):
-                raise Exception(f"Updater '{updater_name}' not found in updaters directory")
 
-            updater = get_updater(updater_name)
-            obs_parser = get_observation_parser(obs_path)
-            observation = obs_parser.read(obs_path, updater)
-            observation_set.add_observation(observation)
-        except Exception as e:
-            arg_parser.error(str(e))
+def _write_models(result, parser, model_file: str, overwrite: bool) -> int:
+    total = result.n_models
+    if total == 0:
+        logger.info("No repaired models to generate.")
+        return EXIT_OK
+    padding = len(str(total))
+    prefix, ext = os.path.splitext(model_file)
+    filenames = [f"{prefix}_{str(i + 1).zfill(padding)}{ext}" for i in range(total)]
+    existing = [name for name in filenames if os.path.exists(name)]
+    if existing and not overwrite:
+        logger.error("Not writing any repaired model, these files already exist "
+                     "(use --overwrite to replace them):\n  " + "\n  ".join(existing))
+        return EXIT_ERROR
+    for filename, model in zip(filenames, result.models()):
+        parser.write(model, filename)
+        print(f"Repaired model: {filename}")
+    return EXIT_OK
 
-def main():
+
+def _run(args: argparse.Namespace, arg_parser: argparse.ArgumentParser) -> int:
+    observations = _read_observations(arg_parser, args.observations)
+
     network = Model()
-    observation_set = ObservationSet()
-    process_arguments(network, observation_set)
-    
-    # Delegate parsing to the correct reader based on file extension
+    parser = get_parser(args.model)
     try:
-        parser = get_parser(config.input_filename)
-        parse = parser.read(network, config.input_filename)
-        # Mark nodes and edges as fixed (not to be repaired)
-        if config.fixed_nodes:
-            for node_id in config.fixed_nodes:
-                node = network.get_node(node_id)
-                if not node:
-                    raise ValueError(f'ERROR: Node {node_id} not found in the network.')
-                node.is_fixed = True
-        if config.fixed_edges:
-            for edge_id in config.fixed_edges:
-                nodes = re.split('[,;:]', edge_id)
-                if len(nodes) != 2:
-                    raise ValueError(f'ERROR: Edge {edge_id} incorrectly defined.')
-                network.get_edge(nodes[0], nodes[1]).is_fixed = True
-    except (ValueError, EdgeNotFoundError) as e:
-        logger.error(str(e))
-        sys.exit(1)
-
-    if parse < 1 and not config.ignore_warnings:
+        status = parser.read(network, args.model)
+    except (ValueError, OSError, PyModRevError) as exc:    # the parsers raise ValueError
+        raise ParseError(str(exc)) from exc
+    if status < 1 and not config.ignore_warnings:
         logger.error('Model definition with errors. Check documentation for input definition details.')
-        sys.exit(1)
+        return EXIT_ERROR
 
-    # Check consistency
-    f_inconsistencies, optimization = check_consistency(network, observation_set)
-    if config.task == 'c' or optimization == 0:
-        print(consistency_to_str(f_inconsistencies, optimization))
-        sys.exit(0)
+    options = Options(
+        solutions=args.solutions,
+        engine=args.repair_engine,
+        exhaustive_search=args.exhaustive_search,
+        fixed_nodes=args.fixed_nodes or (),
+        fixed_edges=args.fixed_edges or (),
+        debug=args.debug,
+    )
+    revision = Revision(network, observations, options)
 
-    # Model revision
-    repairs_sols, output = model_revision(
-        network, observation_set, f_inconsistencies, optimization)
-    if config.task == 'r':
-        print(output)
-    else:
-        import copy
-        import itertools
+    check = revision.check()
+    if args.task == 'c' or check.consistent:
+        print(check.render(args.format))
+        return EXIT_OK
 
-        # 1. Collect all possible model combinations (Cartesian product of repair sets per solution)
-        all_models_to_save = []
-        for sol in repairs_sols:
-            nodes_with_repairs = []
-            # Sort node IDs for deterministic output order
-            for node_id in sorted(sol.inconsistent_nodes.keys()):
-                i_node = sol.inconsistent_nodes[node_id]
-                if i_node.repair_sets:
-                    node_options = [(node_id, rs) for rs in i_node.repair_sets]
-                    nodes_with_repairs.append(node_options)
-            
-            # Cartesian product of options across all nodes for THIS solution
-            for combination in itertools.product(*nodes_with_repairs):
-                node_repair_map = dict(combination)
-                all_models_to_save.append((sol, node_repair_map))
+    result = revision.repair(check)
+    if args.task == 'r':
+        print(result.render(args.format))
+        return EXIT_OK
+    return _write_models(result, parser, args.model, args.overwrite)
 
-        # 2. Apply repairs and write files
-        total_models = len(all_models_to_save)
-        if total_models == 0:
-            logger.info("No repaired models to generate.")
-        else:
-            padding = len(str(total_models))
-            prefix, ext = os.path.splitext(config.input_filename)
-            for i, (repair_sol, node_repair_map) in enumerate(all_models_to_save):
-                newNetwork = copy.deepcopy(network)
-                apply_repair(newNetwork, repair_sol, node_repair_map)
-                filename = f"{prefix}_{str(i+1).zfill(padding)}{ext}"
-                parser.write(newNetwork, filename)
-                print(f"Repaired model: {filename}")
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """
+    Runs the command line (``argv`` defaults to ``sys.argv[1:]``) and returns
+    the exit code; it does not raise ``SystemExit``.
+    """
+    arg_parser = build_parser()
+    try:
+        args = arg_parser.parse_args(argv)
+        # only the pymodrev loggers are configured, and only while running
+        package_logger = logging.getLogger("pymodrev")
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter(
+            '%(name)s - %(levelname)s: %(message)s' if args.debug else '%(message)s'))
+        previous_level = package_logger.level
+        package_logger.addHandler(handler)
+        package_logger.setLevel(logging.DEBUG if args.debug else logging.WARNING)
+        try:
+            return _run(args, arg_parser)
+        except PyModRevError as exc:
+            logger.error(str(exc))
+            return EXIT_ERROR
+        finally:
+            package_logger.removeHandler(handler)
+            package_logger.setLevel(previous_level)
+    except SystemExit as exc:        # argparse: usage errors (2), --help/--version (0)
+        code = exc.code
+        return code if isinstance(code, int) else (EXIT_OK if code is None else EXIT_ERROR)
+
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

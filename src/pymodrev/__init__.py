@@ -1,44 +1,57 @@
-"""Public package exports for pyModRev."""
+"""pyModRev: model revision of Boolean networks."""
+
+import logging as _logging
 
 from pymodrev.api import (
-    clear_obs,
-    obs_steady,
-    obs_notsteady,
-    obs_sync_ts,
-    obs_async_ts,
-    obs_sync_reach,
-    obs_async_reach,
+    check,
     model_from_dict,
     model_from_file,
-    is_consistent,
-    repair,
     model_to_file,
+    repair,
 )
 from pymodrev.network.edge import Edge
+from pymodrev.network.exceptions import (
+    ConfigurationError,
+    OutputExistsError,
+    ParseError,
+    PyModRevError,
+    SolverError,
+    UnknownNodeError,
+    ValidationError,
+)
 from pymodrev.network.function import Function
 from pymodrev.network.model import Model
 from pymodrev.network.node import Node
-from pymodrev.network.observation import Observation
-from pymodrev.network.observation_set import ObservationSet
+from pymodrev.observations import Observations
+from pymodrev.options import Options
+from pymodrev.results import (
+    AddEdge,
+    ConsistencyResult,
+    FlipEdge,
+    FunctionRepair,
+    Inconsistency,
+    NodeRepair,
+    RemoveEdge,
+    RepairResult,
+    RepairSolution,
+)
+from pymodrev.revision import Revision
+
+# The library never configures logging; the application does.
+_logging.getLogger(__name__).addHandler(_logging.NullHandler())
 
 __all__ = [
-    "clear_obs",
-    "obs_steady",
-    "obs_notsteady",
-    "obs_sync_ts",
-    "obs_async_ts",
-    "obs_sync_reach",
-    "obs_async_reach",
-    "model_from_dict",
-    "model_from_file",
-    "is_consistent",
-    "repair",
-    "model_to_file",
-
-    "Edge",
-    "Function",
-    "Model",
-    "Node",
-    "Observation",
-    "ObservationSet",
+    # building blocks
+    "Model", "Observations", "Options", "Revision",
+    "model_from_dict", "model_from_file", "model_to_file",
+    # one-shot helpers
+    "check", "repair",
+    # results
+    "ConsistencyResult", "Inconsistency", "RepairResult", "RepairSolution",
+    "NodeRepair", "FunctionRepair", "FlipEdge", "RemoveEdge", "AddEdge",
+    # errors
+    "PyModRevError", "ValidationError", "UnknownNodeError", "ParseError",
+    "SolverError", "ConfigurationError", "OutputExistsError",
+    # model parts
+    "Edge", "Function", "Node",
 ]
